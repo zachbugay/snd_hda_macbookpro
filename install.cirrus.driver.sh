@@ -14,7 +14,7 @@ while [ $# -gt 0 ]
 do
     case $1 in
     -i|--install) dkms_action='install';;
-    -k|--kernel) TARGET_UNAME=$2; [[ -z $TARGET_UNAME ]] && echo '-k|--kernel must be followed by a kernel version' && exit 1; shift;;
+    -k|--kernel) TARGET_UNAME=${2:-}; [[ -z $TARGET_UNAME ]] && echo '-k|--kernel must be followed by a kernel version' && exit 1; shift;;
     -r|--remove) dkms_action='remove';;
     -u|--uninstall) dkms_action='remove';;
     -d|--dkms) dkms=true;;
@@ -56,13 +56,20 @@ PATCH_CIRRUS=false
 
 if [[ $dkms_action == 'install' ]]; then
 
-    # we remove any non-dkms module just in case
-    # we can only have one dkms module with same file name prefix under the whole /lib/modules/{kernel version} directory
-    update_dir="/lib/modules/${UNAME}/updates/codecs/cirrus"
-    [[ -e $update_dir/snd-hda-codec-cs8409.ko ]] && rm $update_dir/snd-hda-codec-cs8409.ko && echo "removed $update_dir/snd-hda-codec-cs8409.ko"
+    bash dkms.sh -k "$UNAME"
 
-    # run dkms install script
-    bash dkms.sh
+    # Remove the manual installation only after DKMS has installed successfully.
+    update_dir="/lib/modules/${UNAME}/updates/codecs/cirrus"
+    for module in "$update_dir/snd-hda-codec-cs8409.ko" \
+                  "$update_dir/snd-hda-codec-cs8409.ko.gz" \
+                  "$update_dir/snd-hda-codec-cs8409.ko.xz" \
+                  "$update_dir/snd-hda-codec-cs8409.ko.zst"; do
+        if [[ -f $module ]]; then
+            rm "$module"
+            echo "removed $module"
+        fi
+    done
+    depmod -a "$UNAME"
 
     # note that Ubuntu, Debian, Fedora and others (see dkms man page) install to updates/dkms
     # and ignore DEST_MODULE_LOCATION
@@ -70,7 +77,7 @@ if [[ $dkms_action == 'install' ]]; then
     # (although the original module should be copied to under /var/lib/dkms if needed for other distributions)
     update_dir="/lib/modules/${UNAME}/updates/dkms"
     echo -e "\ncontents of $update_dir"
-    ls -lA $update_dir
+    [[ ! -d $update_dir ]] || ls -lA "$update_dir"
     exit
 
 elif [[ $dkms_action == 'remove' ]]; then
@@ -185,25 +192,23 @@ if [ $isubuntu -ge 1 ]; then
 else
 	# here we assume the distribution kernel source is essentially the mainline kernel source
 
-	set +e
-
-	# attempt to download linux-x.x.x.tar.xz kernel
-	wget -c https://cdn.kernel.org/pub/linux/kernel/v$major_version.x/linux-$kernel_version.tar.xz -P $build_dir
-
-	if [[ $? -ne 0 ]]; then
+	base_version=$major_version.$minor_version
+	if [[ -f $build_dir/linux-$kernel_version.tar.xz ]] &&
+	   tar -tJf "$build_dir/linux-$kernel_version.tar.xz" >/dev/null 2>&1; then
+		echo "Using cached linux-$kernel_version.tar.xz"
+	elif [[ -f $build_dir/linux-$base_version.tar.xz ]] &&
+	     tar -tJf "$build_dir/linux-$base_version.tar.xz" >/dev/null 2>&1; then
+		kernel_version=$base_version
+		echo "Using cached linux-$kernel_version.tar.xz"
+	elif ! wget -c "https://cdn.kernel.org/pub/linux/kernel/v$major_version.x/linux-$kernel_version.tar.xz" -P "$build_dir"; then
 		echo "Failed to download linux-$kernel_version.tar.xz"
-		echo "Trying to download base kernel version linux-$major_version.$minor_version.tar.xz"
-		echo "This may lead to build failures as too old"
-		echo "If this is an Ubuntu-based distribution this almost certainly will fail to build"
-		echo ""
-   		# if first attempt fails, attempt to download linux-x.x.tar.xz kernel
-   		kernel_version=$major_version.$minor_version
-   		wget -c https://cdn.kernel.org/pub/linux/kernel/v$major_version.x/linux-$kernel_version.tar.xz -P $build_dir
-
-		[[ $? -ne 0 ]] && echo "kernel could not be downloaded...exiting" && exit
+		echo "Trying base kernel version linux-$base_version.tar.xz; this may not match the target kernel"
+		kernel_version=$base_version
+		if ! wget -c "https://cdn.kernel.org/pub/linux/kernel/v$major_version.x/linux-$kernel_version.tar.xz" -P "$build_dir"; then
+			echo "Kernel source could not be downloaded" >&2
+			exit 1
+		fi
 	fi
-
-	set -e
 
 	tar --strip-components=2 -xvf $build_dir/linux-$kernel_version.tar.xz --directory=build/ linux-$kernel_version/sound/hda
 

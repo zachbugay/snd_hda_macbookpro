@@ -85,6 +85,9 @@ pacman -S gcc linux-headers make patch wget
 xbps-install -S gcc make linux-headers patch wget
 ```
 
+These builds also require Clang and LLVM tools. Install the headers matching
+the kernel you are building for.
+
 **build driver**  
 ```
 git clone https://github.com/davidjo/snd_hda_macbookpro.git
@@ -110,10 +113,20 @@ dkms is a framework which allows kernel modules to be dynamically built for each
 See here for more details: https://github.com/dell/dkms
 You will need to first install dkms on your system
 
+The build uses Clang and LLVM tools (`LLVM=1`). Install these tools and the
+headers for the target kernel, and ensure the tools are available on the PATH
+used by DKMS during kernel updates. Prefer the Clang version used to build
+your kernel. The source checkout must remain at the same path for DKMS.
+
 **install driver via dkms**
 ```
 sudo ./install.cirrus.driver.sh -i
 ```
+
+This replaces a manually installed module after the DKMS installation succeeds.
+DKMS attempts to rebuild the driver for new kernels with matching headers; a
+kernel API change can still require driver updates. Check `dkms status` after an
+update.
 
 **remove driver from dkms**
 ```
